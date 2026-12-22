@@ -179,11 +179,9 @@ class CustomerLookupTest extends TestCase
     #[DataProvider('currentCheckouts')]
     public function testCheckoutStopsBeforeChargingAnotherCustomer(string $class, Closure $pay): void
     {
-        $client = new $class($this->store(), 363801);
-        (new ReflectionMethod(VindiBaseClient::class, '__construct'))->invoke(
-            $client,
-            $this->store(),
-            $this->httpClientReturning(new Response(200, [], '{"customers":[{"id":99,"code":"123"}]}'))
+        $client = $this->checkoutReturning(
+            $class,
+            new Response(200, [], '{"customers":[{"id":99,"code":"123"}]}')
         );
 
         try {
@@ -192,6 +190,105 @@ class CustomerLookupTest extends TestCase
         } catch (DomainException) {
             $this->assertSame(['GET'], $this->methods());
         }
+    }
+
+    public function testLooksOnlyForActiveCreditCardsOfTheCustomer(): void
+    {
+        $client = $this->clientReturning($this->json(['payment_profiles' => []]));
+
+        $this->assertSame([], $client->getPaymentProfilesByCustomer(10));
+        $this->assertSame(
+            'query=' . urlencode('customer_id=10 status=active type=PaymentProfile_CreditCard'),
+            $this->history[0]['request']->getUri()->getQuery()
+        );
+    }
+
+    public function testFindsTheCardOfTheCustomerAmongCardsOfOtherPeople(): void
+    {
+        $client = $this->clientReturning($this->json(['payment_profiles' => [
+            $this->sameCard(98, ['id' => 11]),
+            $this->sameCard(77, ['id' => 10]),
+        ]]));
+
+        $found = $client->findExistingPaymentProfile(10, '4111111111111111', '12/2028', 'visa');
+
+        $this->assertSame(77, $found['id'] ?? null);
+    }
+
+    /**
+     * @return array<string, array{array<string, int>|null}>
+     */
+    public static function ownersThatAreNotTheCustomer(): array
+    {
+        return [
+            'outro cliente' => [['id' => 11]],
+            'id parecido' => [['id' => 100]],
+            'cliente sem id' => [[]],
+            'sem cliente' => [null],
+        ];
+    }
+
+    /**
+     * @param array<string, int>|null $owner
+     */
+    #[DataProvider('ownersThatAreNotTheCustomer')]
+    public function testCheckoutChargesTheTypedCardInsteadOfTheCardOfAnotherPerson(?array $owner): void
+    {
+        $client = $this->checkoutReturning(
+            CreditCardClient::class,
+            $this->json(['customers' => []]),
+            $this->json(['customer' => ['id' => 10]], 201),
+            $this->json(['payment_profiles' => [$this->sameCard(98, $owner)]]),
+            $this->json(['payment_profile' => ['gateway_token' => 'tok_123']], 201),
+            $this->json(['payment_profile' => ['id' => 77]], 201),
+            $this->json(['bill' => ['id' => 500, 'status' => 'paid']], 201),
+        );
+
+        $client->processPayment(new CreditCardRequest(
+            amount: 150.0,
+            currency: 'BRL',
+            customer: $this->customer(),
+            creditCard: new CreditCard('4111111111111111', 'JOAO SILVA', '12', '2028', '123', 'visa')
+        ));
+
+        $this->assertSame(['GET', 'POST', 'GET', 'POST', 'POST', 'POST'], $this->methods());
+        $bill = json_decode((string) $this->history[5]['request']->getBody(), true);
+        $this->assertSame(['id' => 77], $bill['payment_profile']);
+        $this->assertSame(10, $bill['customer_id']);
+    }
+
+    /**
+     * Cartão com o mesmo final, validade e bandeira do cartão digitado no checkout.
+     *
+     * @param array<string, int>|null $owner
+     * @return array<string, mixed>
+     */
+    private function sameCard(int $id, ?array $owner): array
+    {
+        return [
+            'id' => $id,
+            'card_number_last_four' => '1111',
+            'card_expiration' => '12/2028',
+            'payment_company' => ['code' => 'visa'],
+            'customer' => $owner,
+        ];
+    }
+
+    /**
+     * @template T of VindiBaseClient
+     * @param class-string<T> $class
+     * @return T
+     */
+    private function checkoutReturning(string $class, Response ...$answers): VindiBaseClient
+    {
+        $client = new $class($this->store(), 363801);
+        (new ReflectionMethod(VindiBaseClient::class, '__construct'))->invoke(
+            $client,
+            $this->store(),
+            $this->httpClientReturning(...$answers)
+        );
+
+        return $client;
     }
 
     private function clientReturning(Response|Throwable ...$answers): VindiBaseClient

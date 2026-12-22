@@ -153,6 +153,7 @@ Observações:
 - `PENDING` não encerra a tentativa: a cobrança ainda pode ser aprovada. Consulte de novo e não cobre com outra referência.
 - `cancelCharge` pode devolver `APPROVED`, se a Vindi cobrou antes do cancelamento, ou lançar `VindiApiException`, sem resposta. Nos dois casos não faça nova tentativa: consulte pela referência.
 - `storeCard` procura o cliente pelo código exato e não altera os dados dele. Se a Vindi devolver outro cliente, lança `DomainException` e nada é guardado. Cartão, Pix e boleto usam a mesma busca, atualizam os dados do cliente e, no mesmo caso, param antes de cobrar.
+- O checkout comum só reaproveita cartão de crédito ativo do próprio cliente. Cartão de outro cliente é ignorado e o SDK cadastra o que a pessoa digitou.
 - Depois de `UnknownStoredCardResultException`, só considere guardado o cartão de `findStoredCards` com o mesmo final, a mesma bandeira e `createdAt` posterior ao início da tentativa. Os outros são cópias antigas, como as do checkout comum.
 - `removeStoredCard` devolve `false` quando a conta não tem o cartão. As cópias que o checkout comum cria na Vindi não são removidas; veja em `findStoredCards`.
 - Não mostre na tela a mensagem de `VindiApiException` nem grave `gatewayResponse` sem filtrar: levam a resposta da Vindi, com dados do cliente.

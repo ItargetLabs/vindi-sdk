@@ -58,7 +58,7 @@ final class StoredCardApi extends VindiBaseClient
     {
         return $this->search(
             'payment_profiles',
-            "customer_id={$customerId} status=active type=PaymentProfile_CreditCard",
+            self::activeCreditCardsQuery($customerId),
             '&sort_by=created_at&sort_order=desc'
         );
     }

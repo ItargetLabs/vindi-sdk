@@ -317,15 +317,31 @@ class VindiBaseClient
         return $this->requestJson('POST', 'public/payment_profiles', $payload, false);
     }
 
+    protected static function activeCreditCardsQuery(int $customerId): string
+    {
+        return "customer_id={$customerId} status=active type=PaymentProfile_CreditCard";
+    }
+
+    /**
+     * Só cartões de crédito ativos. Descarta cartão de outro cliente em vez de lançar erro: sem cartão para
+     * reaproveitar, o checkout cadastra o que a pessoa digitou e o pagamento continua.
+     *
+     * @return list<array<string, mixed>>
+     * @throws VindiApiException
+     */
     public function getPaymentProfilesByCustomer(int $customerId): array
     {
         $response = $this->requestJson(
             'GET',
-            'payment_profiles?query=' . urlencode('customer_id:' . $customerId),
+            'payment_profiles?query=' . urlencode(self::activeCreditCardsQuery($customerId)),
             [],
             true
         );
-        return (array) ($response['payment_profiles'] ?? []);
+
+        return array_values(array_filter(
+            (array) ($response['payment_profiles'] ?? []),
+            static fn (array $profile): bool => (int) ($profile['customer']['id'] ?? 0) === $customerId
+        ));
     }
 
     public function findExistingPaymentProfile(
