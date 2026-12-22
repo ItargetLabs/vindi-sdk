@@ -133,9 +133,9 @@ try {
     $charge = $storedCards->findChargeByReference($e->reference);
 }
 
-// 4. Recusada: cancelar, senão a Vindi tenta de novo sozinha
+// 4. Recusada: cancelar, senão a Vindi tenta de novo sozinha. Só CANCELLED libera nova tentativa
 if ($charge?->status === StoredCardChargeStatus::REJECTED) {
-    $storedCards->cancelCharge($charge->billId);
+    $charge = $storedCards->cancelCharge($charge->billId);
 }
 
 // 5. Remover de forma definitiva
@@ -145,12 +145,18 @@ $storedCards->removeStoredCard($storedCard->paymentProfileId);
 | Situação | O que o SDK faz |
 |---|---|
 | Aprovada, recusada, pendente ou cancelada | Devolve `StoredCardCharge` com o `status` |
-| A Vindi não aceitou a requisição (4xx) | Lança `VindiApiException`; nada foi cobrado |
-| Timeout, erro 5xx ou resposta incompleta | Lança `UnknownChargeResultException`; consulte pela referência |
+| A Vindi não aceitou a requisição | Lança `VindiApiException`; nada foi cobrado. Com `wasRateLimited()`, repita depois com a mesma referência |
+| Timeout, erro 5xx, resposta incompleta ou referência já usada | Lança `UnknownChargeResultException`; consulte pela referência |
+| Sem resposta ao guardar o cartão | Lança `UnknownStoredCardResultException`; confira com `findStoredCards($e->customerId)` |
 
 Observações:
+- `PENDING` não encerra a tentativa: a cobrança ainda pode ser aprovada. Consulte de novo e não cobre com outra referência.
+- `cancelCharge` pode devolver `APPROVED`, se a Vindi cobrou antes do cancelamento, ou lançar `VindiApiException`, sem resposta. Nos dois casos não faça nova tentativa: consulte pela referência.
+- `storeCard` procura o cliente pelo código exato e não altera os dados dele. Se a Vindi devolver outro cliente, lança `DomainException` e nada é guardado.
+- `removeStoredCard` devolve `false` quando a conta não tem o cartão. As cópias que o checkout comum cria na Vindi não são removidas; veja em `findStoredCards`.
+- Não mostre na tela a mensagem de `VindiApiException` nem grave `gatewayResponse` sem filtrar: levam a resposta da Vindi, com dados do cliente.
 - `findChargeByReference` devolve `null` só quando a Vindi confirma que não há fatura. Logo depois de um timeout a fatura ainda pode estar sendo criada: espere e consulte de novo antes de concluir que não cobrou.
-- Cobrança recorrente: guarde `brandTid` e `transactionLinkId` da resposta e envie nas próximas. Mastercard usa `transactionLinkId`; Visa e Elo usam `brandTid`. Mudança de valor, de periodicidade ou de cartão inicia um novo ciclo ([regras da Vindi](https://developers.vindi.com.br/docs/brandtid)).
+- Cobrança recorrente: guarde `brandTid` e `transactionLinkId` da resposta e envie nas próximas. Mastercard usa `transactionLinkId`; Visa e Elo usam `brandTid`. Podem vir nulos: na Cielo, a Vindi só os devolve a partir da segunda cobrança. Mudança de valor, de periodicidade ou de cartão inicia um novo ciclo ([regras da Vindi](https://developers.vindi.com.br/docs/brandtid)).
 - Pré-requisitos da Vindi para recorrência com motor próprio: gateway em uma etapa, flag de recorrência habilitada e uma parcela por fatura.
 
 ### Boleto

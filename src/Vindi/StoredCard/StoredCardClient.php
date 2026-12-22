@@ -4,36 +4,65 @@ declare(strict_types=1);
 
 namespace VindiSdk\StoredCard;
 
+use DomainException;
 use GuzzleHttp\Client;
 use InvalidArgumentException;
 use VindiSdk\Customer;
 use VindiSdk\Exception\UnknownChargeResultException;
+use VindiSdk\Exception\UnknownStoredCardResultException;
 use VindiSdk\Exception\VindiApiException;
 use VindiSdk\Store;
-use VindiSdk\VindiBaseClient;
 
-class StoredCardClient extends VindiBaseClient
+final class StoredCardClient
 {
-    private const VALID_REFERENCE = '/^[A-Za-z0-9_-]+$/';
+    private const SEARCHABLE_CODE = '/^[A-Za-z0-9_-]+\z/';
 
-    public function __construct(Store $store, private int $productId, ?Client $httpClient = null)
+    private readonly StoredCardApi $api;
+
+    public function __construct(Store $store, private readonly int $productId, ?Client $httpClient = null)
     {
-        parent::__construct($store, $httpClient);
+        $this->api = new StoredCardApi($store, $httpClient);
     }
 
     /**
+     * Cliente já cadastrado na Vindi é usado como está; os dados dele não são alterados.
+     *
      * @param string $gatewayToken token de uso único, criado com a chave pública e válido por poucos minutos
+     * @throws VindiApiException a Vindi não aceitou a requisição e nada foi guardado
+     * @throws UnknownStoredCardResultException não dá para saber se guardou; confira com findStoredCards
      */
     public function storeCard(Customer $customer, string $gatewayToken): StoredCard
     {
-        $customerId = $this->insureCustomer($customer);
-        $response = $this->postPaymentProfiles([
-            'customer_id' => $customerId,
-            'gateway_token' => $gatewayToken,
-            'payment_method_code' => 'credit_card',
-        ]);
+        $customerId = $this->findCustomerId((string) $customer->id) ?? $this->api->createCustomer($customer);
+        try {
+            $profile = $this->api->createPaymentProfile($customerId, $gatewayToken);
+        } catch (VindiApiException $e) {
+            throw $e->wasRefusedByApi() ? $e : new UnknownStoredCardResultException($customerId, $e->getMessage());
+        }
+        if (!isset($profile['id'])) {
+            throw new UnknownStoredCardResultException($customerId, 'a Vindi não devolveu o cartão');
+        }
 
-        return StoredCard::fromPaymentProfile($customerId, (array) ($response['payment_profile'] ?? []));
+        return StoredCard::fromPaymentProfile($customerId, $profile);
+    }
+
+    /**
+     * Os 25 cartões mais recentes do cliente, inclusive os que o checkout comum guardou.
+     *
+     * @return list<StoredCard>
+     * @throws VindiApiException
+     */
+    public function findStoredCards(int $customerId): array
+    {
+        $storedCards = [];
+        foreach ($this->api->findPaymentProfiles($customerId) as $profile) {
+            if ((int) ($profile['customer']['id'] ?? 0) !== $customerId) {
+                throw new DomainException('A Vindi devolveu cartão de outro cliente');
+            }
+            $storedCards[] = StoredCard::fromPaymentProfile($customerId, $profile);
+        }
+
+        return $storedCards;
     }
 
     /**
@@ -42,11 +71,11 @@ class StoredCardClient extends VindiBaseClient
      */
     public function chargeStoredCard(StoredCardChargeRequest $request): StoredCardCharge
     {
-        $this->assertReference($request->reference);
+        $this->assertSearchable($request->reference);
         try {
-            $bill = $this->createBill($request->toBillPayload($this->productId));
+            $bill = $this->api->createBill($request->toBillPayload($this->productId));
         } catch (VindiApiException $e) {
-            throw $e->wasRefusedByApi()
+            throw $e->wasRefusedByApi() && !$e->refusedParameter('code')
                 ? $e
                 : new UnknownChargeResultException($request->reference, $e->getMessage());
         }
@@ -58,14 +87,22 @@ class StoredCardClient extends VindiBaseClient
     }
 
     /**
-     * Devolve null só quando a Vindi confirma que não há fatura com a referência.
+     * Devolve null só quando a Vindi confirma que não há fatura com a referência. Logo depois de um timeout, null
+     * ainda não prova que não cobrou: a fatura pode estar sendo criada. Espere e consulte de novo.
      *
      * @throws UnknownChargeResultException a consulta não foi conclusiva
      */
     public function findChargeByReference(string $reference): ?StoredCardCharge
     {
-        $this->assertReference($reference);
-        $bills = $this->fetchBillsByReference($reference);
+        $this->assertSearchable($reference);
+        try {
+            $bills = $this->api->findBillsByCode($reference);
+        } catch (VindiApiException | DomainException $e) {
+            throw new UnknownChargeResultException($reference, $e->getMessage());
+        }
+        if (!$this->allHaveCode($bills, $reference)) {
+            throw new UnknownChargeResultException($reference, 'a Vindi devolveu faturas de outra referência');
+        }
         if (count($bills) > 1) {
             throw new UnknownChargeResultException($reference, 'há mais de uma fatura com a mesma referência');
         }
@@ -75,67 +112,61 @@ class StoredCardClient extends VindiBaseClient
 
     /**
      * Uma cobrança recusada continua aberta e a Vindi tenta de novo sozinha até a fatura ser cancelada.
+     * Confira o status devolvido: só CANCELLED libera uma nova tentativa, porque a Vindi pode ter cobrado antes.
+     *
+     * @throws VindiApiException não dá para dizer que cancelou; consulte com findChargeByReference
      */
     public function cancelCharge(string $billId): StoredCardCharge
     {
-        $response = $this->requestJson('DELETE', 'bills/' . urlencode($billId), [], true);
-
-        return StoredCardCharge::fromBill(['id' => $billId, ...(array) ($response['bill'] ?? [])]);
+        return StoredCardCharge::fromBill(['id' => $billId, ...$this->api->cancelBill($billId)]);
     }
 
     /**
-     * Remove o cartão de forma definitiva. Se ele já não existe na Vindi, o objetivo está cumprido.
+     * Remove o cartão de forma definitiva. Cópias criadas pelo checkout comum continuam na Vindi.
+     *
+     * @return bool false quando a conta não tem esse cartão: já foi removido ou é de outra conta da Vindi
+     * @throws VindiApiException
      */
-    public function removeStoredCard(int $paymentProfileId): void
+    public function removeStoredCard(int $paymentProfileId): bool
     {
         try {
-            $this->requestJson('DELETE', "payment_profiles/{$paymentProfileId}?remove_permanently=true", [], true);
+            $this->api->deletePaymentProfile($paymentProfileId);
         } catch (VindiApiException $e) {
-            if (!$e->isNotFound()) {
-                throw $e;
-            }
+            return $e->isNotFound() ? false : throw $e;
         }
+
+        return true;
+    }
+
+    private function findCustomerId(string $code): ?int
+    {
+        $this->assertSearchable($code);
+        $customers = $this->api->findCustomersByCode($code);
+        if (!$this->allHaveCode($customers, $code)) {
+            throw new DomainException('A Vindi devolveu um cliente com outro código');
+        }
+
+        return isset($customers[0]['id']) ? (int) $customers[0]['id'] : null;
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @param list<array<string, mixed>> $rows
      */
-    private function fetchBillsByReference(string $reference): array
+    private function allHaveCode(array $rows, string $code): bool
     {
-        try {
-            $response = $this->requestJson('GET', 'bills?query=' . urlencode('code=' . $reference), [], true);
-        } catch (VindiApiException $e) {
-            throw new UnknownChargeResultException($reference, $e->getMessage());
-        }
-        if (!isset($response['bills'])) {
-            throw new UnknownChargeResultException($reference, 'a Vindi não devolveu a lista de faturas');
-        }
-        $bills = array_values((array) $response['bills']);
-        if ($this->hasBillFromOtherReference($bills, $reference)) {
-            throw new UnknownChargeResultException($reference, 'a Vindi devolveu faturas de outra referência');
-        }
-
-        return $bills;
-    }
-
-    /**
-     * @param array<int, array<string, mixed>> $bills
-     */
-    private function hasBillFromOtherReference(array $bills, string $reference): bool
-    {
-        foreach ($bills as $bill) {
-            if ((string) ($bill['code'] ?? '') !== $reference) {
-                return true;
+        foreach ($rows as $row) {
+            if ((string) ($row['code'] ?? '') !== $code) {
+                return false;
             }
         }
 
-        return false;
+        return true;
     }
 
-    private function assertReference(string $reference): void
+    private function assertSearchable(string $code): void
     {
-        if (preg_match(self::VALID_REFERENCE, $reference) !== 1) {
-            throw new InvalidArgumentException('A referência da cobrança só aceita letras, números, - e _');
+        if (preg_match(self::SEARCHABLE_CODE, $code) !== 1) {
+            throw new InvalidArgumentException('O código só aceita letras, números, - e _');
         }
     }
 }

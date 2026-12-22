@@ -21,8 +21,10 @@ use VindiSdk\BillAffiliate;
 use VindiSdk\Customer;
 use VindiSdk\Environment;
 use VindiSdk\Exception\UnknownChargeResultException;
+use VindiSdk\Exception\UnknownStoredCardResultException;
 use VindiSdk\Exception\VindiApiException;
 use VindiSdk\Store;
+use VindiSdk\StoredCard\StoredCard;
 use VindiSdk\StoredCard\StoredCardChargeRequest;
 use VindiSdk\StoredCard\StoredCardChargeStatus;
 use VindiSdk\StoredCard\StoredCardClient;
@@ -50,25 +52,137 @@ class StoredCardClientTest extends TestCase
         $this->assertSame('visa', $storedCard->brand);
         $this->assertSame('9267', $storedCard->lastFourDigits);
         $this->assertSame('JOAO SILVA', $storedCard->holderName);
-        $this->assertSame(1, $storedCard->expiration->month);
-        $this->assertSame(2029, $storedCard->expiration->year);
+        $this->assertSame(1, $storedCard->expiration?->month);
+        $this->assertSame(2029, $storedCard->expiration?->year);
         $this->assertSame(
             ['customer_id' => 10, 'gateway_token' => 'tok_123', 'payment_method_code' => 'credit_card'],
             $this->lastPayload()
         );
     }
 
-    public function testStoreCardFailsWhenVindiDoesNotReturnTheProfile(): void
+    public function testStoreCardUsesTheRegisteredCustomerWithoutChangingIt(): void
     {
         $client = $this->clientReturning(
-            $this->json(['customers' => []]),
-            $this->json(['customer' => ['id' => 10]]),
-            $this->json([], 201),
+            $this->json(['customers' => [['id' => 10, 'code' => '321']]]),
+            $this->json(['payment_profile' => $this->paymentProfile()], 201),
         );
+
+        $storedCard = $client->storeCard($this->customer(), 'tok_123');
+
+        $this->assertSame(10, $storedCard->customerId);
+        $this->assertSame(['GET', 'POST'], $this->methods());
+        $this->assertSame('query=' . urlencode('code=321'), $this->history[0]['request']->getUri()->getQuery());
+    }
+
+    /**
+     * @return array<string, array{Response}>
+     */
+    public static function customersThatAreNotThePerson(): array
+    {
+        return [
+            'outro código' => [new Response(200, [], '{"customers":[{"id":99,"code":"3210"}]}')],
+            'sem código' => [new Response(200, [], '{"customers":[{"id":99}]}')],
+            'resposta sem a lista' => [new Response(200, [], '{}')],
+        ];
+    }
+
+    #[DataProvider('customersThatAreNotThePerson')]
+    public function testCardIsNeverStoredInAnotherCustomer(Response $answer): void
+    {
+        $client = $this->clientReturning($answer);
+
+        try {
+            $client->storeCard($this->customer(), 'tok_123');
+            $this->fail('O cartão não pode ir para outro cliente');
+        } catch (DomainException) {
+            $this->assertSame(['GET'], $this->methods());
+        }
+    }
+
+    public function testRefusesCustomerCodeThatWouldChangeTheSearch(): void
+    {
+        $client = $this->clientReturning();
+
+        $this->expectException(InvalidArgumentException::class);
+
+        $client->storeCard(new Customer(id: '1 OR status=active', name: 'João', email: 'joao@example.com'), 'tok_123');
+    }
+
+    public function testStoredCardWithUnknownExpirationKeepsTheId(): void
+    {
+        $client = $this->clientReturning(
+            $this->json(['customers' => [['id' => 10, 'code' => '321']]]),
+            $this->json(['payment_profile' => ['card_expiration' => 'jan/29'] + $this->paymentProfile()], 201),
+        );
+
+        $storedCard = $client->storeCard($this->customer(), 'tok_123');
+
+        $this->assertSame(77, $storedCard->paymentProfileId);
+        $this->assertNull($storedCard->expiration);
+    }
+
+    #[DataProvider('answersWithoutResult')]
+    public function testStoreCardWithoutAnswerTellsWhichCustomerToCheck(Response|Throwable $answer): void
+    {
+        $client = $this->clientReturning($this->json(['customers' => [['id' => 10, 'code' => '321']]]), $answer);
+
+        try {
+            $client->storeCard($this->customer(), 'tok_123');
+            $this->fail('O cartão pode ter sido guardado e isso precisa ser sinalizado');
+        } catch (UnknownStoredCardResultException $e) {
+            $this->assertSame(10, $e->customerId);
+        }
+    }
+
+    public function testStoreCardRefusedByVindiIsNotTreatedAsUnknown(): void
+    {
+        $client = $this->clientReturning(
+            $this->json(['customers' => [['id' => 10, 'code' => '321']]]),
+            $this->error(422, 'gateway_token'),
+        );
+
+        $this->expectException(VindiApiException::class);
+
+        $client->storeCard($this->customer(), 'tok_123');
+    }
+
+    public function testListsStoredCardsOfTheCustomerNewestFirst(): void
+    {
+        $client = $this->clientReturning($this->json([
+            'payment_profiles' => [$this->paymentProfile(), ['id' => 76] + $this->paymentProfile()],
+        ]));
+
+        $storedCards = $client->findStoredCards(10);
+
+        $this->assertSame(
+            [77, 76],
+            array_map(static fn (StoredCard $card): int => $card->paymentProfileId, $storedCards)
+        );
+        $this->assertSame(
+            'query=' . urlencode('customer_id=10') . '&sort_by=created_at&sort_order=desc',
+            $this->lastRequest()->getUri()->getQuery()
+        );
+    }
+
+    /**
+     * @return array<string, array{Response}>
+     */
+    public static function listsThatAreNotFromTheCustomer(): array
+    {
+        return [
+            'outro cliente' => [new Response(200, [], '{"payment_profiles":[{"id":1,"customer":{"id":11}}]}')],
+            'resposta sem a lista' => [new Response(200, [], '{}')],
+        ];
+    }
+
+    #[DataProvider('listsThatAreNotFromTheCustomer')]
+    public function testNeverListsCardsOfAnotherCustomer(Response $answer): void
+    {
+        $client = $this->clientReturning($answer);
 
         $this->expectException(DomainException::class);
 
-        $client->storeCard($this->customer(), 'tok_123');
+        $client->findStoredCards(10);
     }
 
     public function testChargeSendsReferenceCustomerAndProfile(): void
@@ -127,6 +241,8 @@ class StoredCardClientTest extends TestCase
 
         $this->assertSame(StoredCardChargeStatus::APPROVED, $charge->status);
         $this->assertSame('16019804', $charge->billId);
+        $this->assertSame(self::REFERENCE, $charge->reference);
+        $this->assertSame(150.5, $charge->amount);
         $this->assertSame('19c7dd53', $charge->nsu);
         $this->assertSame('437213', $charge->authorizationCode);
         $this->assertSame('YTV0I6', $charge->brandTid);
@@ -195,7 +311,40 @@ class StoredCardClientTest extends TestCase
             'erro 500' => [new Response(500, [], 'Internal Server Error')],
             'erro 502' => [new Response(502, [], '<html>Bad Gateway</html>')],
             'corpo vazio' => [new Response(201, [], '')],
+            'erro 408' => [new Response(408, [], '')],
+            'erro 409' => [new Response(409, [], '')],
         ];
+    }
+
+    public function testRepeatedReferenceIsUnknownBecauseThereIsAlreadyACharge(): void
+    {
+        $client = $this->clientReturning($this->error(422, 'code'));
+
+        $this->expectException(UnknownChargeResultException::class);
+
+        $client->chargeStoredCard($this->chargeRequest());
+    }
+
+    public function testTooManyRequestsCanBeRepeatedWithTheSameReference(): void
+    {
+        $client = $this->clientReturning(new Response(429, [], ''));
+
+        try {
+            $client->chargeStoredCard($this->chargeRequest());
+            $this->fail('O limite de requisições precisa chegar a quem chamou');
+        } catch (VindiApiException $e) {
+            $this->assertTrue($e->wasRefusedByApi());
+            $this->assertTrue($e->wasRateLimited());
+        }
+    }
+
+    public function testAmountIsSentWithTwoDecimalPlaces(): void
+    {
+        $client = $this->clientReturning($this->json(['bill' => $this->paidBill()], 201));
+
+        $client->chargeStoredCard($this->chargeRequest(amount: 0.1 + 0.2));
+
+        $this->assertStringContainsString('"amount":0.3}', (string) $this->lastRequest()->getBody());
     }
 
     #[DataProvider('answersWithoutResult')]
@@ -214,7 +363,7 @@ class StoredCardClientTest extends TestCase
     public function testInvalidRequestIsNotTreatedAsUnknown(): void
     {
         $client = $this->clientReturning(
-            $this->json(['errors' => [['id' => 'invalid_parameter', 'message' => 'não é válido']]], 422)
+            $this->error(422, 'payment_profile')
         );
 
         try {
@@ -223,18 +372,7 @@ class StoredCardClientTest extends TestCase
         } catch (VindiApiException $e) {
             $this->assertSame(422, $e->statusCode);
             $this->assertStringContainsString('invalid_parameter', $e->getMessage());
-        }
-    }
-
-    public function testApiErrorDoesNotCarryTheRequestWithCardData(): void
-    {
-        $client = $this->clientReturning($this->json(['errors' => []], 422));
-
-        try {
-            $client->chargeStoredCard($this->chargeRequest());
-            $this->fail('O erro de validação precisa chegar a quem chamou');
-        } catch (VindiApiException $e) {
-            $this->assertNull($e->getPrevious());
+            $this->assertFalse($e->wasRateLimited());
         }
     }
 
@@ -290,6 +428,7 @@ class StoredCardClientTest extends TestCase
             'vazia' => [''],
             'com espaço' => ['123 456'],
             'com filtro injetado' => ['1 OR status=paid'],
+            'com quebra de linha no fim' => ["123\n"],
         ];
     }
 
@@ -329,24 +468,57 @@ class StoredCardClientTest extends TestCase
         $this->assertStringEndsWith('/bills/16019804', $this->lastRequest()->getUri()->getPath());
     }
 
+    /**
+     * @return array<string, array{string, StoredCardChargeStatus}>
+     */
+    public static function cancellationsThatDoNotReleaseANewAttempt(): array
+    {
+        return [
+            'cobrada antes do cancelamento' => [
+                '{"bill":{"id":16019804,"status":"paid"}}',
+                StoredCardChargeStatus::APPROVED,
+            ],
+            'corpo vazio' => ['', StoredCardChargeStatus::PENDING],
+        ];
+    }
+
+    #[DataProvider('cancellationsThatDoNotReleaseANewAttempt')]
+    public function testCancelChargeTellsWhenItWasNotCancelled(string $body, StoredCardChargeStatus $expected): void
+    {
+        $client = $this->clientReturning(new Response(200, [], $body));
+
+        $this->assertSame($expected, $client->cancelCharge('16019804')->status);
+    }
+
+    public function testCancelChargeWithoutAnswerIsAnError(): void
+    {
+        $client = $this->clientReturning(
+            new ConnectException('cURL error 28: timed out', new Request('DELETE', 'bills/16019804'))
+        );
+
+        try {
+            $client->cancelCharge('16019804');
+            $this->fail('Sem resposta não dá para dizer que cancelou');
+        } catch (VindiApiException $e) {
+            $this->assertFalse($e->wasRefusedByApi());
+        }
+    }
+
     public function testRemoveStoredCardDeletesPermanently(): void
     {
         $client = $this->clientReturning($this->json(['payment_profile' => ['id' => 77, 'status' => 'deleted']]));
 
-        $client->removeStoredCard(77);
-
+        $this->assertTrue($client->removeStoredCard(77));
         $this->assertSame('DELETE', $this->lastRequest()->getMethod());
         $this->assertStringEndsWith('/payment_profiles/77', $this->lastRequest()->getUri()->getPath());
         $this->assertSame('remove_permanently=true', $this->lastRequest()->getUri()->getQuery());
     }
 
-    public function testRemoveStoredCardAcceptsCardAlreadyRemoved(): void
+    public function testRemoveStoredCardTellsWhenTheCardWasNotFound(): void
     {
         $client = $this->clientReturning($this->json(['errors' => [['id' => 'not_found']]], 404));
 
-        $client->removeStoredCard(77);
-
-        $this->assertCount(1, $this->history);
+        $this->assertFalse($client->removeStoredCard(77));
     }
 
     public function testRemoveStoredCardReportsFailure(): void
@@ -376,6 +548,22 @@ class StoredCardClientTest extends TestCase
         return new Response($status, [], (string) json_encode($body));
     }
 
+    private function error(int $status, string $parameter): Response
+    {
+        return $this->json(
+            ['errors' => [['id' => 'invalid_parameter', 'parameter' => $parameter, 'message' => 'não é válido']]],
+            $status
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function methods(): array
+    {
+        return array_map(static fn (array $entry): string => $entry['request']->getMethod(), $this->history);
+    }
+
     private function lastRequest(): RequestInterface
     {
         return $this->history[array_key_last($this->history)]['request'];
@@ -394,12 +582,12 @@ class StoredCardClientTest extends TestCase
         return new Customer(id: '321', name: 'João Silva', email: 'joao@example.com', document: '12345678900');
     }
 
-    private function chargeRequest(): StoredCardChargeRequest
+    private function chargeRequest(float $amount = 150.5): StoredCardChargeRequest
     {
         return new StoredCardChargeRequest(
             customerId: 10,
             paymentProfileId: 77,
-            amount: 150.5,
+            amount: $amount,
             reference: self::REFERENCE,
             description: 'Anuidade 2027'
         );
@@ -413,6 +601,7 @@ class StoredCardClientTest extends TestCase
         return [
             'id' => 77,
             'status' => 'active',
+            'customer' => ['id' => 10, 'code' => '321'],
             'holder_name' => 'JOAO SILVA',
             'card_expiration' => '2029-01-31T23:59:59.000-03:00',
             'card_number_first_six' => '453213',

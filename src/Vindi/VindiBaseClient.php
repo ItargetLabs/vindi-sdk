@@ -32,8 +32,13 @@ class VindiBaseClient
         ]);
     }
 
-    protected function requestJson(string $method, string $path, array $payload, bool $usePrivate): array
-    {
+    protected function requestJson(
+        string $method,
+        string $path,
+        #[\SensitiveParameter]
+        array $payload,
+        bool $usePrivate
+    ): array {
         try {
             $key = $usePrivate ? $this->store->getPrivateKey() : $this->store->getPublicKey();
             $auth = 'Basic ' . base64_encode($key . ':');
@@ -55,12 +60,26 @@ class VindiBaseClient
             $statusCode = $e->getResponse()?->getStatusCode();
             $responseBody = $e->getResponse()?->getBody()?->getContents();
             if (!empty($responseBody)) {
-                throw new VindiApiException($e->getMessage() . ' | response: ' . $responseBody, $statusCode);
+                throw new VindiApiException(
+                    $e->getMessage() . ' | response: ' . $responseBody,
+                    $statusCode,
+                    self::refusedParameters($responseBody)
+                );
             }
             throw new VindiApiException($e->getMessage(), $statusCode);
         } catch (GuzzleException $e) {
             throw new VindiApiException($e->getMessage());
         }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function refusedParameters(string $responseBody): array
+    {
+        $errors = ((array) json_decode($responseBody, true))['errors'] ?? [];
+
+        return array_map('strval', array_column((array) $errors, 'parameter'));
     }
 
     public function getBill(string $id): array
@@ -231,7 +250,7 @@ class VindiBaseClient
         return $this->requestJson('POST', 'payment_profiles', $payload, true);
     }
 
-    public function postPublicPaymentProfiles(array $payload): array
+    public function postPublicPaymentProfiles(#[\SensitiveParameter] array $payload): array
     {
         return $this->requestJson('POST', 'public/payment_profiles', $payload, false);
     }

@@ -113,7 +113,7 @@ class CreditCardClient extends VindiBaseClient
         return $this->processCreditCardPayment($modified);
     }
 
-    public function tokenizeCard(array $cardData): string
+    public function tokenizeCard(#[\SensitiveParameter] array $cardData): string
     {
         $result = $this->postPublicPaymentProfiles($cardData);
         $token = isset($result['payment_profile']['gateway_token'])

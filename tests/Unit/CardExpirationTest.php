@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace VindiSdk\Tests\Unit;
 
-use DomainException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use VindiSdk\StoredCard\CardExpiration;
@@ -28,14 +27,14 @@ class CardExpirationTest extends TestCase
     {
         $expiration = CardExpiration::fromVindi($value);
 
-        $this->assertSame($month, $expiration->month);
-        $this->assertSame($year, $expiration->year);
+        $this->assertSame($month, $expiration?->month);
+        $this->assertSame($year, $expiration?->year);
     }
 
     /**
      * @return array<string, array{string}>
      */
-    public static function refusedFormats(): array
+    public static function unknownFormats(): array
     {
         return [
             'vazio' => [''],
@@ -44,11 +43,9 @@ class CardExpirationTest extends TestCase
         ];
     }
 
-    #[DataProvider('refusedFormats')]
-    public function testRefusesUnexpectedFormat(string $value): void
+    #[DataProvider('unknownFormats')]
+    public function testUnknownFormatHasNoExpiration(string $value): void
     {
-        $this->expectException(DomainException::class);
-
-        CardExpiration::fromVindi($value);
+        $this->assertNull(CardExpiration::fromVindi($value));
     }
 }

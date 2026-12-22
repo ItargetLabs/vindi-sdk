@@ -7,11 +7,14 @@ namespace VindiSdk\StoredCard;
 final class StoredCardCharge
 {
     /**
+     * @param string|null $reference nosso número da venda; confira com o que foi pedido, assim como o valor
      * @param string|null $nextAttemptAt quando a Vindi vai tentar cobrar de novo sozinha; cancelCharge impede
-     * @param array<string, mixed> $gatewayResponse
+     * @param array<string, mixed> $gatewayResponse fatura inteira, com dados do cliente; filtre antes de gravar
      */
     private function __construct(
         public readonly string $billId,
+        public readonly ?string $reference,
+        public readonly ?float $amount,
         public readonly StoredCardChargeStatus $status,
         public readonly ?string $nsu,
         public readonly ?string $authorizationCode,
@@ -35,6 +38,8 @@ final class StoredCardCharge
 
         return new self(
             billId: (string) $bill['id'],
+            reference: self::text($bill, 'code'),
+            amount: isset($bill['amount']) ? (float) $bill['amount'] : null,
             status: StoredCardChargeStatus::fromVindi(
                 (string) ($bill['status'] ?? ''),
                 (string) ($transaction['status'] ?? '')

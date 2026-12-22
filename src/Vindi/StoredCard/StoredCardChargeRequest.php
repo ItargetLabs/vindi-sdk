@@ -51,7 +51,7 @@ final class StoredCardChargeRequest
                 [
                     'product_id' => $productId,
                     'description' => $this->description,
-                    'amount' => $this->amount,
+                    'amount' => round($this->amount, 2),
                 ],
             ],
             ...array_filter($optional),

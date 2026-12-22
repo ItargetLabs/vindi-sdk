@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace VindiSdk\StoredCard;
 
+/**
+ * PENDING não encerra a tentativa: a cobrança ainda pode ser aprovada e não libera outra.
+ */
 enum StoredCardChargeStatus: string
 {
     case APPROVED = 'approved';
