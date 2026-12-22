@@ -8,6 +8,7 @@ use VindiSdk\Customer\CallbackVindiCustomerGateway;
 use VindiSdk\Customer\VindiCustomerGateway;
 use VindiSdk\Customer\VindiCustomerPhoneNormalizer;
 use VindiSdk\Customer\VindiCustomerPhoneSlotSynchronizer;
+use VindiSdk\Exception\VindiApiException;
 use DateTime;
 use DomainException;
 use Exception;
@@ -51,13 +52,14 @@ class VindiBaseClient
             $decoded = json_decode($contents, true);
             return is_array($decoded) ? $decoded : [];
         } catch (RequestException $e) {
+            $statusCode = $e->getResponse()?->getStatusCode();
             $responseBody = $e->getResponse()?->getBody()?->getContents();
             if (!empty($responseBody)) {
-                throw new Exception($e->getMessage() . ' | response: ' . $responseBody);
+                throw new VindiApiException($e->getMessage() . ' | response: ' . $responseBody, $statusCode);
             }
-            throw new Exception($e->getMessage());
+            throw new VindiApiException($e->getMessage(), $statusCode);
         } catch (GuzzleException $e) {
-            throw new Exception($e->getMessage());
+            throw new VindiApiException($e->getMessage());
         }
     }
 

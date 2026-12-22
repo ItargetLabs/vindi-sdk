@@ -9,6 +9,7 @@ Este SDK possui as seguintes funcionalidades:
 - Criação de faturas (Bills) com item de produto
 - Pix: geração de cobrança, renderização de QR Code, consulta de status
 - Cartão de crédito: tokenização (public API), criação de perfil e cobrança
+- Cartão salvo: guardar, cobrar sem digitar de novo, consultar pela nossa referência, cancelar e remover
 - Boleto: emissão, extração de linha digitável/código de barras e consulta
 - Mapeamento de status de pagamento e parser de webhook de liquidação
 
@@ -92,6 +93,65 @@ $ccReq = new CreditCardRequest(
 
 $ccRes = $vindi->createCreditCardPayment($ccReq);
 ```
+
+### Cartão salvo
+
+O número do cartão nunca volta do SDK. Guarde só o que `StoredCard` devolve.
+
+```php
+<?php
+use VindiSdk\CreditCard\CreditCardClient;
+use VindiSdk\Exception\UnknownChargeResultException;
+use VindiSdk\StoredCard\StoredCardChargeRequest;
+use VindiSdk\StoredCard\StoredCardChargeStatus;
+use VindiSdk\StoredCard\StoredCardClient;
+
+$storedCards = new StoredCardClient($store, $productId);
+
+// 1. Guardar: o token vale poucos minutos e pode vir do navegador ou de tokenizeCard()
+$token = (new CreditCardClient($store, $productId))->tokenizeCard([
+    'holder_name' => 'Cliente',
+    'card_expiration' => '12/2028',
+    'card_number' => '4111111111111111',
+    'card_cvv' => '123',
+    'payment_method_code' => 'credit_card',
+    'payment_company_code' => 'visa',
+]);
+$storedCard = $storedCards->storeCard($customer, $token);
+
+// 2. Cobrar: a referência é o nosso número da venda, um por tentativa
+try {
+    $charge = $storedCards->chargeStoredCard(new StoredCardChargeRequest(
+        customerId: $storedCard->customerId,
+        paymentProfileId: $storedCard->paymentProfileId,
+        amount: 150.0,
+        reference: '2212202610153012345',
+        description: 'Anuidade 2027'
+    ));
+} catch (UnknownChargeResultException $e) {
+    // 3. Sem resposta: consultar, nunca cobrar de novo
+    $charge = $storedCards->findChargeByReference($e->reference);
+}
+
+// 4. Recusada: cancelar, senão a Vindi tenta de novo sozinha
+if ($charge?->status === StoredCardChargeStatus::REJECTED) {
+    $storedCards->cancelCharge($charge->billId);
+}
+
+// 5. Remover de forma definitiva
+$storedCards->removeStoredCard($storedCard->paymentProfileId);
+```
+
+| Situação | O que o SDK faz |
+|---|---|
+| Aprovada, recusada, pendente ou cancelada | Devolve `StoredCardCharge` com o `status` |
+| A Vindi não aceitou a requisição (4xx) | Lança `VindiApiException`; nada foi cobrado |
+| Timeout, erro 5xx ou resposta incompleta | Lança `UnknownChargeResultException`; consulte pela referência |
+
+Observações:
+- `findChargeByReference` devolve `null` só quando a Vindi confirma que não há fatura. Logo depois de um timeout a fatura ainda pode estar sendo criada: espere e consulte de novo antes de concluir que não cobrou.
+- Cobrança recorrente: guarde `brandTid` e `transactionLinkId` da resposta e envie nas próximas. Mastercard usa `transactionLinkId`; Visa e Elo usam `brandTid`. Mudança de valor, de periodicidade ou de cartão inicia um novo ciclo ([regras da Vindi](https://developers.vindi.com.br/docs/brandtid)).
+- Pré-requisitos da Vindi para recorrência com motor próprio: gateway em uma etapa, flag de recorrência habilitada e uma parcela por fatura.
 
 ### Boleto
 
@@ -232,6 +292,8 @@ vindi-sdk/
 │       ├── Vindi.php
 │       ├── Pix/
 │       ├── CreditCard/
+│       ├── StoredCard/
+│       ├── Exception/
 │       └── Bank/
 ├── tests/
 │   └── Unit/
