@@ -57,9 +57,13 @@ final class StoredCardApi extends VindiBaseClient
      * @return list<array<string, mixed>>
      * @throws VindiApiException
      */
-    public function findPaymentProfiles(int $customerId): array
+    public function findActiveCreditCards(int $customerId): array
     {
-        return $this->search('payment_profiles', 'customer_id=' . $customerId, '&sort_by=created_at&sort_order=desc');
+        return $this->search(
+            'payment_profiles',
+            "customer_id={$customerId} status=active type=PaymentProfile_CreditCard",
+            '&sort_by=created_at&sort_order=desc'
+        );
     }
 
     /**
@@ -93,6 +97,7 @@ final class StoredCardApi extends VindiBaseClient
      *
      * @return list<array<string, mixed>>
      * @throws VindiApiException
+     * @throws DomainException a resposta veio incompleta
      */
     private function search(string $resource, string $query, string $sort = ''): array
     {
@@ -101,6 +106,11 @@ final class StoredCardApi extends VindiBaseClient
             throw new DomainException("A Vindi não devolveu a lista de {$resource}");
         }
 
-        return array_values($response[$resource]);
+        $rows = array_values($response[$resource]);
+        if (count(array_filter(array_column($rows, 'id'))) !== count($rows)) {
+            throw new DomainException("A Vindi devolveu {$resource} sem id");
+        }
+
+        return $rows;
     }
 }

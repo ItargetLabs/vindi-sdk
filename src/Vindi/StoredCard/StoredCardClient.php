@@ -30,6 +30,7 @@ final class StoredCardClient
      * @param string $gatewayToken token de uso único, criado com a chave pública e válido por poucos minutos
      * @throws VindiApiException a Vindi não aceitou a requisição e nada foi guardado
      * @throws UnknownStoredCardResultException não dá para saber se guardou; confira com findStoredCards
+     * @throws DomainException a busca do cliente não foi confiável e nada foi guardado
      */
     public function storeCard(Customer $customer, string $gatewayToken): StoredCard
     {
@@ -47,15 +48,16 @@ final class StoredCardClient
     }
 
     /**
-     * Os 25 cartões mais recentes do cliente, inclusive os que o checkout comum guardou.
+     * Os 25 cartões de crédito ativos mais recentes do cliente, inclusive os que o checkout comum guardou.
      *
      * @return list<StoredCard>
      * @throws VindiApiException
+     * @throws DomainException a Vindi devolveu cartão de outro cliente ou uma resposta incompleta
      */
     public function findStoredCards(int $customerId): array
     {
         $storedCards = [];
-        foreach ($this->api->findPaymentProfiles($customerId) as $profile) {
+        foreach ($this->api->findActiveCreditCards($customerId) as $profile) {
             if ((int) ($profile['customer']['id'] ?? 0) !== $customerId) {
                 throw new DomainException('A Vindi devolveu cartão de outro cliente');
             }
@@ -138,6 +140,9 @@ final class StoredCardClient
         return true;
     }
 
+    /**
+     * Com o código repetido, prefere o cliente ativo: o arquivado pode não aceitar cartão.
+     */
     private function findCustomerId(string $code): ?int
     {
         $this->assertSearchable($code);
@@ -146,7 +151,13 @@ final class StoredCardClient
             throw new DomainException('A Vindi devolveu um cliente com outro código');
         }
 
-        return isset($customers[0]['id']) ? (int) $customers[0]['id'] : null;
+        $active = array_filter(
+            $customers,
+            static fn (array $customer): bool => ($customer['status'] ?? '') === 'active'
+        );
+        $found = [...$active, ...$customers][0] ?? null;
+
+        return $found === null ? null : (int) $found['id'];
     }
 
     /**

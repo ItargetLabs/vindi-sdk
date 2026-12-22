@@ -268,6 +268,7 @@ class VindiBaseClient
 
     public function findExistingPaymentProfile(
         int $customerId,
+        #[\SensitiveParameter]
         string $cardNumber,
         string $expiration,
         string $brand

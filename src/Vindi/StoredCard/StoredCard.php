@@ -9,13 +9,17 @@ namespace VindiSdk\StoredCard;
  */
 final class StoredCard
 {
+    /**
+     * @param string|null $createdAt quando a Vindi guardou o cartão, em ISO 8601
+     */
     private function __construct(
         public readonly int $paymentProfileId,
         public readonly int $customerId,
         public readonly string $brand,
         public readonly string $lastFourDigits,
         public readonly string $holderName,
-        public readonly ?CardExpiration $expiration
+        public readonly ?CardExpiration $expiration,
+        public readonly ?string $createdAt
     ) {
     }
 
@@ -30,7 +34,8 @@ final class StoredCard
             brand: (string) ($profile['payment_company']['code'] ?? ''),
             lastFourDigits: (string) ($profile['card_number_last_four'] ?? ''),
             holderName: (string) ($profile['holder_name'] ?? ''),
-            expiration: CardExpiration::fromVindi((string) ($profile['card_expiration'] ?? ''))
+            expiration: CardExpiration::fromVindi((string) ($profile['card_expiration'] ?? '')),
+            createdAt: isset($profile['created_at']) ? (string) $profile['created_at'] : null
         );
     }
 }

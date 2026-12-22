@@ -74,6 +74,20 @@ class StoredCardClientTest extends TestCase
         $this->assertSame('query=' . urlencode('code=321'), $this->history[0]['request']->getUri()->getQuery());
     }
 
+    public function testStoreCardPrefersTheActiveCustomerWhenTheCodeIsRepeated(): void
+    {
+        $client = $this->clientReturning(
+            $this->json(['customers' => [
+                ['id' => 9, 'code' => '321', 'status' => 'archived'],
+                ['id' => 10, 'code' => '321', 'status' => 'active'],
+            ]]),
+            $this->json(['payment_profile' => $this->paymentProfile()], 201),
+        );
+
+        $this->assertSame(10, $client->storeCard($this->customer(), 'tok_123')->customerId);
+        $this->assertSame(10, $this->lastPayload()['customer_id']);
+    }
+
     /**
      * @return array<string, array{Response}>
      */
@@ -82,6 +96,7 @@ class StoredCardClientTest extends TestCase
         return [
             'outro código' => [new Response(200, [], '{"customers":[{"id":99,"code":"3210"}]}')],
             'sem código' => [new Response(200, [], '{"customers":[{"id":99}]}')],
+            'sem id' => [new Response(200, [], '{"customers":[{"code":"321"}]}')],
             'resposta sem a lista' => [new Response(200, [], '{}')],
         ];
     }
@@ -146,7 +161,7 @@ class StoredCardClientTest extends TestCase
         $client->storeCard($this->customer(), 'tok_123');
     }
 
-    public function testListsStoredCardsOfTheCustomerNewestFirst(): void
+    public function testListsOnlyCardsThatCanBeChargedNewestFirst(): void
     {
         $client = $this->clientReturning($this->json([
             'payment_profiles' => [$this->paymentProfile(), ['id' => 76] + $this->paymentProfile()],
@@ -158,8 +173,10 @@ class StoredCardClientTest extends TestCase
             [77, 76],
             array_map(static fn (StoredCard $card): int => $card->paymentProfileId, $storedCards)
         );
+        $this->assertSame('2026-12-22T16:30:00.000-03:00', $storedCards[0]->createdAt);
         $this->assertSame(
-            'query=' . urlencode('customer_id=10') . '&sort_by=created_at&sort_order=desc',
+            'query=' . urlencode('customer_id=10 status=active type=PaymentProfile_CreditCard')
+            . '&sort_by=created_at&sort_order=desc',
             $this->lastRequest()->getUri()->getQuery()
         );
     }
@@ -171,6 +188,7 @@ class StoredCardClientTest extends TestCase
     {
         return [
             'outro cliente' => [new Response(200, [], '{"payment_profiles":[{"id":1,"customer":{"id":11}}]}')],
+            'cartão sem id' => [new Response(200, [], '{"payment_profiles":[{"customer":{"id":10}}]}')],
             'resposta sem a lista' => [new Response(200, [], '{}')],
         ];
     }
@@ -404,6 +422,7 @@ class StoredCardClientTest extends TestCase
         return [
             'timeout' => [new ConnectException('cURL error 28: timed out', new Request('GET', 'bills'))],
             'resposta sem a lista' => [new Response(200, [], '{}')],
+            'fatura sem id' => [new Response(200, [], '{"bills":[{"code":"' . self::REFERENCE . '"}]}')],
             'filtro ignorado' => [new Response(200, [], (string) json_encode(['bills' => [$otherBill]]))],
             'duas faturas' => [new Response(200, [], (string) json_encode(['bills' => [$bill, $bill]]))],
         ];
@@ -602,6 +621,7 @@ class StoredCardClientTest extends TestCase
             'id' => 77,
             'status' => 'active',
             'customer' => ['id' => 10, 'code' => '321'],
+            'created_at' => '2026-12-22T16:30:00.000-03:00',
             'holder_name' => 'JOAO SILVA',
             'card_expiration' => '2029-01-31T23:59:59.000-03:00',
             'card_number_first_six' => '453213',
