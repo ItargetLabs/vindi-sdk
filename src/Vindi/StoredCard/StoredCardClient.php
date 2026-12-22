@@ -6,17 +6,15 @@ namespace VindiSdk\StoredCard;
 
 use DomainException;
 use GuzzleHttp\Client;
-use InvalidArgumentException;
 use VindiSdk\Customer;
 use VindiSdk\Exception\UnknownChargeResultException;
 use VindiSdk\Exception\UnknownStoredCardResultException;
 use VindiSdk\Exception\VindiApiException;
+use VindiSdk\SearchableCode;
 use VindiSdk\Store;
 
 final class StoredCardClient
 {
-    private const SEARCHABLE_CODE = '/^[A-Za-z0-9_-]+\z/';
-
     private readonly StoredCardApi $api;
 
     public function __construct(Store $store, private readonly int $productId, ?Client $httpClient = null)
@@ -34,7 +32,7 @@ final class StoredCardClient
      */
     public function storeCard(Customer $customer, string $gatewayToken): StoredCard
     {
-        $customerId = $this->findCustomerId((string) $customer->id) ?? $this->api->createCustomer($customer);
+        $customerId = $this->api->findCustomerId($customer->id) ?? $this->api->createCustomer($customer);
         try {
             $profile = $this->api->createPaymentProfile($customerId, $gatewayToken);
         } catch (VindiApiException $e) {
@@ -73,7 +71,7 @@ final class StoredCardClient
      */
     public function chargeStoredCard(StoredCardChargeRequest $request): StoredCardCharge
     {
-        $this->assertSearchable($request->reference);
+        SearchableCode::assertValid($request->reference);
         try {
             $bill = $this->api->createBill($request->toBillPayload($this->productId));
         } catch (VindiApiException $e) {
@@ -96,14 +94,10 @@ final class StoredCardClient
      */
     public function findChargeByReference(string $reference): ?StoredCardCharge
     {
-        $this->assertSearchable($reference);
         try {
             $bills = $this->api->findBillsByCode($reference);
         } catch (VindiApiException | DomainException $e) {
             throw new UnknownChargeResultException($reference, $e->getMessage());
-        }
-        if (!$this->allHaveCode($bills, $reference)) {
-            throw new UnknownChargeResultException($reference, 'a Vindi devolveu faturas de outra referência');
         }
         if (count($bills) > 1) {
             throw new UnknownChargeResultException($reference, 'há mais de uma fatura com a mesma referência');
@@ -138,46 +132,5 @@ final class StoredCardClient
         }
 
         return true;
-    }
-
-    /**
-     * Com o código repetido, prefere o cliente ativo: o arquivado pode não aceitar cartão.
-     */
-    private function findCustomerId(string $code): ?int
-    {
-        $this->assertSearchable($code);
-        $customers = $this->api->findCustomersByCode($code);
-        if (!$this->allHaveCode($customers, $code)) {
-            throw new DomainException('A Vindi devolveu um cliente com outro código');
-        }
-
-        $active = array_filter(
-            $customers,
-            static fn (array $customer): bool => ($customer['status'] ?? '') === 'active'
-        );
-        $found = [...$active, ...$customers][0] ?? null;
-
-        return $found === null ? null : (int) $found['id'];
-    }
-
-    /**
-     * @param list<array<string, mixed>> $rows
-     */
-    private function allHaveCode(array $rows, string $code): bool
-    {
-        foreach ($rows as $row) {
-            if ((string) ($row['code'] ?? '') !== $code) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    private function assertSearchable(string $code): void
-    {
-        if (preg_match(self::SEARCHABLE_CODE, $code) !== 1) {
-            throw new InvalidArgumentException('O código só aceita letras, números, - e _');
-        }
     }
 }

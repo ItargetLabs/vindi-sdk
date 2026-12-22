@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace VindiSdk\StoredCard;
 
-use DomainException;
 use VindiSdk\Customer;
 use VindiSdk\Exception\VindiApiException;
 use VindiSdk\VindiBaseClient;
@@ -17,12 +16,13 @@ use VindiSdk\VindiBaseClient;
 final class StoredCardApi extends VindiBaseClient
 {
     /**
-     * @return list<array<string, mixed>>
      * @throws VindiApiException
      */
-    public function findCustomersByCode(string $code): array
+    public function findCustomerId(string $code): ?int
     {
-        return $this->search('customers', 'code=' . $code);
+        $customer = $this->findCustomerByCode($code);
+
+        return $customer === null ? null : (int) $customer['id'];
     }
 
     /**
@@ -30,12 +30,7 @@ final class StoredCardApi extends VindiBaseClient
      */
     public function createCustomer(Customer $customer): int
     {
-        $response = $this->requestJson('POST', 'customers', $this->buildCustomerPayload($customer), true);
-        if (!isset($response['customer']['id'])) {
-            throw new DomainException('A Vindi não devolveu o cliente cadastrado');
-        }
-
-        return (int) $response['customer']['id'];
+        return parent::createCustomer($customer);
     }
 
     /**
@@ -80,7 +75,7 @@ final class StoredCardApi extends VindiBaseClient
      */
     public function findBillsByCode(string $code): array
     {
-        return $this->search('bills', 'code=' . $code);
+        return $this->searchByCode('bills', $code);
     }
 
     /**
@@ -90,27 +85,5 @@ final class StoredCardApi extends VindiBaseClient
     public function cancelBill(string $billId): array
     {
         return (array) ($this->requestJson('DELETE', 'bills/' . urlencode($billId), [], true)['bill'] ?? []);
-    }
-
-    /**
-     * Sem a lista na resposta não dá para dizer que nada foi encontrado, por isso é erro e não lista vazia.
-     *
-     * @return list<array<string, mixed>>
-     * @throws VindiApiException
-     * @throws DomainException a resposta veio incompleta
-     */
-    private function search(string $resource, string $query, string $sort = ''): array
-    {
-        $response = $this->requestJson('GET', $resource . '?query=' . urlencode($query) . $sort, [], true);
-        if (!is_array($response[$resource] ?? null)) {
-            throw new DomainException("A Vindi não devolveu a lista de {$resource}");
-        }
-
-        $rows = array_values($response[$resource]);
-        if (count(array_filter(array_column($rows, 'id'))) !== count($rows)) {
-            throw new DomainException("A Vindi devolveu {$resource} sem id");
-        }
-
-        return $rows;
     }
 }

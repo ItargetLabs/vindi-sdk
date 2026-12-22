@@ -151,33 +151,95 @@ class VindiBaseClient
         };
     }
 
+    /**
+     * @throws VindiApiException
+     * @throws DomainException a busca não foi confiável e nenhum cadastro foi alterado
+     */
     public function insureCustomer(Customer $customer): int
     {
-        $code = (string) $customer->id;
-        $response = $this->requestJson(
-            'GET',
-            'customers?query=' . urlencode('code:' . $code),
-            [],
-            true
-        );
-        if (isset($response['customers'][0]['id']) && is_numeric($response['customers'][0]['id'])) {
-            $id = (int) $response['customers'][0]['id'];
-            $vindiCustomer = $this->fetchCustomer($id);
-            $parsed = VindiCustomerPhoneNormalizer::parse($customer->phone);
-            if ($parsed !== null) {
-                $vindiCustomer = $this->phoneSlotSynchronizer()->ensureSlots($id, $parsed, $vindiCustomer);
-            }
-            $payload = $this->buildCustomerPayload($customer, $vindiCustomer);
-            $this->requestJson('PUT', 'customers/' . $id, $payload, true);
-            return $id;
+        $found = $this->findCustomerByCode($customer->id);
+        if ($found === null) {
+            return $this->createCustomer($customer);
         }
-        $payload = $this->buildCustomerPayload($customer);
-        $result = $this->requestJson('POST', 'customers', $payload, true);
-        $id = (int) ($result['customer']['id'] ?? 0);
+        $id = (int) $found['id'];
+        $vindiCustomer = $this->fetchCustomer($id);
+        $parsed = VindiCustomerPhoneNormalizer::parse($customer->phone);
+        if ($parsed !== null) {
+            $vindiCustomer = $this->phoneSlotSynchronizer()->ensureSlots($id, $parsed, $vindiCustomer);
+        }
+        $this->requestJson('PUT', 'customers/' . $id, $this->buildCustomerPayload($customer, $vindiCustomer), true);
+
+        return $id;
+    }
+
+    /**
+     * Com o código repetido, prefere o cliente ativo: o arquivado pode não aceitar cobrança nem cartão.
+     *
+     * @return array<string, mixed>|null
+     * @throws VindiApiException
+     */
+    protected function findCustomerByCode(string $code): ?array
+    {
+        $customers = $this->searchByCode('customers', $code);
+        $active = array_filter(
+            $customers,
+            static fn (array $customer): bool => ($customer['status'] ?? '') === 'active'
+        );
+
+        return [...$active, ...$customers][0] ?? null;
+    }
+
+    /**
+     * @throws VindiApiException
+     */
+    protected function createCustomer(Customer $customer): int
+    {
+        $response = $this->requestJson('POST', 'customers', $this->buildCustomerPayload($customer), true);
+        $id = (int) ($response['customer']['id'] ?? 0);
         if ($id <= 0) {
             throw new DomainException('Customer ID not found in Vindi response');
         }
+
         return $id;
+    }
+
+    /**
+     * Só aceita registro com o código idêntico, para nunca usar o cadastro ou a fatura de outra pessoa.
+     *
+     * @return list<array<string, mixed>>
+     * @throws VindiApiException
+     */
+    protected function searchByCode(string $resource, string $code): array
+    {
+        SearchableCode::assertValid($code);
+        $rows = $this->search($resource, 'code=' . $code);
+        foreach ($rows as $row) {
+            if ((string) ($row['code'] ?? '') !== $code) {
+                throw new DomainException("A Vindi devolveu {$resource} com outro código");
+            }
+        }
+
+        return $rows;
+    }
+
+    /**
+     * Sem a lista na resposta não dá para dizer que nada foi encontrado, por isso é erro e não lista vazia.
+     *
+     * @return list<array<string, mixed>>
+     * @throws VindiApiException
+     */
+    protected function search(string $resource, string $query, string $sort = ''): array
+    {
+        $response = $this->requestJson('GET', $resource . '?query=' . urlencode($query) . $sort, [], true);
+        if (!is_array($response[$resource] ?? null)) {
+            throw new DomainException("A Vindi não devolveu a lista de {$resource}");
+        }
+        $rows = array_values($response[$resource]);
+        if (count(array_filter(array_column($rows, 'id'))) !== count($rows)) {
+            throw new DomainException("A Vindi devolveu {$resource} sem id");
+        }
+
+        return $rows;
     }
 
     private function customerGateway(): VindiCustomerGateway
