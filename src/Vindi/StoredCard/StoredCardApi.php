@@ -26,6 +26,8 @@ final class StoredCardApi extends VindiBaseClient
     }
 
     /**
+     * Torna público o cadastro do cliente base, para o StoredCardClient usar.
+     *
      * @throws VindiApiException
      */
     public function createCustomer(Customer $customer): int
