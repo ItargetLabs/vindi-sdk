@@ -15,13 +15,15 @@ class CreditCardClient extends VindiBaseClient
         parent::__construct($store);
     }
 
-    public function processPayment(CreditCardRequest $request): CreditCardResponse
+    public function processPayment(#[\SensitiveParameter] CreditCardRequest $request): CreditCardResponse
     {
         return $this->processCreditCardPayment($request);
     }
 
-    public function processCreditCardPayment(CreditCardRequest $request): CreditCardResponse
-    {
+    public function processCreditCardPayment(
+        #[\SensitiveParameter]
+        CreditCardRequest $request
+    ): CreditCardResponse {
         try {
             $customerId = $this->insureCustomer($request->customer);
             $expiration = sprintf('%s/%s', $request->creditCard->expirationMonth, $request->creditCard->expirationYear);
@@ -98,8 +100,11 @@ class CreditCardClient extends VindiBaseClient
         }
     }
 
-    public function processInstallmentPayment(CreditCardRequest $request, int $installments): CreditCardResponse
-    {
+    public function processInstallmentPayment(
+        #[\SensitiveParameter]
+        CreditCardRequest $request,
+        int $installments
+    ): CreditCardResponse {
         $modified = new CreditCardRequest(
             amount: $request->amount,
             currency: $request->currency,
@@ -113,7 +118,7 @@ class CreditCardClient extends VindiBaseClient
         return $this->processCreditCardPayment($modified);
     }
 
-    public function tokenizeCard(array $cardData): string
+    public function tokenizeCard(#[\SensitiveParameter] array $cardData): string
     {
         $result = $this->postPublicPaymentProfiles($cardData);
         $token = isset($result['payment_profile']['gateway_token'])
