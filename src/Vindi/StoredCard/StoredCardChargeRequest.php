@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace VindiSdk\StoredCard;
 
+use DomainException;
 use VindiSdk\BillAffiliate;
 
 final class StoredCardChargeRequest
@@ -25,6 +26,12 @@ final class StoredCardChargeRequest
         public readonly ?string $brandTid = null,
         public readonly ?string $transactionLinkId = null
     ) {
+        if (round($amount, 2) <= 0) {
+            throw new DomainException('O valor da cobrança precisa ser de pelo menos um centavo');
+        }
+        if ($installments < 1) {
+            throw new DomainException('A cobrança precisa de pelo menos uma parcela');
+        }
     }
 
     /**

@@ -307,7 +307,7 @@ class VindiBaseClient
         return (array) ($this->requestJson('POST', 'bills', $payload, true)['bill'] ?? []);
     }
 
-    public function postPaymentProfiles(array $payload): array
+    public function postPaymentProfiles(#[\SensitiveParameter] array $payload): array
     {
         return $this->requestJson('POST', 'payment_profiles', $payload, true);
     }

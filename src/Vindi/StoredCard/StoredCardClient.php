@@ -30,7 +30,7 @@ final class StoredCardClient
      * @throws UnknownStoredCardResultException não dá para saber se guardou; confira com findStoredCards
      * @throws DomainException a busca do cliente não foi confiável e nada foi guardado
      */
-    public function storeCard(Customer $customer, string $gatewayToken): StoredCard
+    public function storeCard(Customer $customer, #[\SensitiveParameter] string $gatewayToken): StoredCard
     {
         $customerId = $this->api->findCustomerId($customer->id) ?? $this->api->createCustomer($customer);
         try {

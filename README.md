@@ -156,7 +156,7 @@ Observações:
 - O checkout comum só reaproveita cartão de crédito ativo do próprio cliente. Cartão de outro cliente é ignorado e o SDK cadastra o que a pessoa digitou.
 - Depois de `UnknownStoredCardResultException`, só considere guardado o cartão de `findStoredCards` com o mesmo final, a mesma bandeira e `createdAt` posterior ao início da tentativa. Os outros são cópias antigas, como as do checkout comum.
 - `removeStoredCard` devolve `false` quando a conta não tem o cartão. As cópias que o checkout comum cria na Vindi não são removidas; veja em `findStoredCards`.
-- Não mostre na tela a mensagem de `VindiApiException` nem grave `gatewayResponse` sem filtrar: levam a resposta da Vindi, com dados do cliente.
+- Não mostre na tela a mensagem de `VindiApiException`, `UnknownChargeResultException` ou `UnknownStoredCardResultException` nem grave `gatewayResponse` sem filtrar: levam a resposta da Vindi, com dados do cliente.
 - `findChargeByReference` devolve `null` só quando a Vindi confirma que não há fatura. Logo depois de um timeout a fatura ainda pode estar sendo criada: espere e consulte de novo antes de concluir que não cobrou.
 - Cobrança recorrente: guarde `brandTid` e `transactionLinkId` da resposta e envie nas próximas. Mastercard usa `transactionLinkId`; Visa e Elo usam `brandTid`. Podem vir nulos: na Cielo, a Vindi só os devolve a partir da segunda cobrança. Mudança de valor, de periodicidade ou de cartão inicia um novo ciclo ([regras da Vindi](https://developers.vindi.com.br/docs/brandtid)).
 - Pré-requisitos da Vindi para recorrência com motor próprio: gateway em uma etapa, flag de recorrência habilitada e uma parcela por fatura.

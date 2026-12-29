@@ -39,7 +39,7 @@ final class StoredCardApi extends VindiBaseClient
      * @return array<string, mixed>
      * @throws VindiApiException
      */
-    public function createPaymentProfile(int $customerId, string $gatewayToken): array
+    public function createPaymentProfile(int $customerId, #[\SensitiveParameter] string $gatewayToken): array
     {
         $response = $this->postPaymentProfiles([
             'customer_id' => $customerId,

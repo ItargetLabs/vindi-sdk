@@ -89,6 +89,34 @@ class StoredCardClientTest extends TestCase
     }
 
     /**
+     * @return array<string, array{float, int}>
+     */
+    public static function invalidCharges(): array
+    {
+        return [
+            'zero' => [0.0, 1],
+            'negativo' => [-5.0, 1],
+            'menos de um centavo' => [0.001, 1],
+            'sem parcela' => [10.0, 0],
+        ];
+    }
+
+    #[DataProvider('invalidCharges')]
+    public function testInvalidChargeIsNeverSent(float $amount, int $installments): void
+    {
+        $this->expectException(DomainException::class);
+
+        new StoredCardChargeRequest(
+            customerId: 10,
+            paymentProfileId: 77,
+            amount: $amount,
+            reference: '1',
+            description: 'Compra',
+            installments: $installments
+        );
+    }
+
+    /**
      * @return array<string, array{Response}>
      */
     public static function customersThatAreNotThePerson(): array
