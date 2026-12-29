@@ -11,7 +11,6 @@ use VindiSdk\Customer\VindiCustomerPhoneSlotSynchronizer;
 use VindiSdk\Exception\VindiApiException;
 use DateTime;
 use DomainException;
-use Exception;
 use GuzzleHttp\Client;
 use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
@@ -399,13 +398,19 @@ class VindiBaseClient
         };
     }
 
+    /**
+     * Falha na consulta sobe como exceção: não saber o status da fatura é diferente de pagamento recusado.
+     *
+     * @throws VindiApiException
+     * @throws DomainException a Vindi respondeu sem o status da fatura
+     */
     public function checkPaymentStatus(string $transactionId): PaymentStatus
     {
-        try {
-            $response = $this->requestJson('GET', 'bills/' . $transactionId, [], true);
-            return $this->mapVindiStatus((string) ($response['bill']['status']));
-        } catch (Exception $e) {
-            return PaymentStatus::FAILED;
+        $status = (string) ($this->getBill($transactionId)['status'] ?? '');
+        if ($status === '') {
+            throw new DomainException('A Vindi não devolveu o status da fatura');
         }
+
+        return $this->mapVindiStatus($status);
     }
 }

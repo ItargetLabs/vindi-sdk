@@ -189,6 +189,8 @@ $bankRes = $vindi->generateBank($bankReq);
 $status = $vindi->checkPaymentStatus($res->tid);
 ```
 
+Se a consulta falhar (timeout, erro da API, fatura não encontrada), o método lança `VindiApiException`; se a resposta vier sem status, lança `DomainException`. Nesses casos o status é desconhecido: não trate como pagamento recusado.
+
 ### Webhook de Liquidação
 
 ```php
