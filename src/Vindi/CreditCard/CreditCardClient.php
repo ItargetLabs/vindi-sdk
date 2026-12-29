@@ -5,14 +5,15 @@ declare(strict_types=1);
 namespace VindiSdk\CreditCard;
 
 use Exception;
+use GuzzleHttp\Client;
 use VindiSdk\PaymentStatus;
 use VindiSdk\VindiBaseClient;
 
 class CreditCardClient extends VindiBaseClient
 {
-    public function __construct(\VindiSdk\Store $store, private int $productId)
+    public function __construct(\VindiSdk\Store $store, private int $productId, ?Client $httpClient = null)
     {
-        parent::__construct($store);
+        parent::__construct($store, $httpClient);
     }
 
     public function processPayment(#[\SensitiveParameter] CreditCardRequest $request): CreditCardResponse

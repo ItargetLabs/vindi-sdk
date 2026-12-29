@@ -319,7 +319,7 @@ class VindiBaseClient
 
     protected static function activeCreditCardsQuery(int $customerId): string
     {
-        return "customer_id={$customerId} status=active type=PaymentProfile_CreditCard";
+        return "customer_id={$customerId} status=active type=PaymentProfile::CreditCard";
     }
 
     /**

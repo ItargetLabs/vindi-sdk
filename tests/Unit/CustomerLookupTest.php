@@ -198,7 +198,7 @@ class CustomerLookupTest extends TestCase
 
         $this->assertSame([], $client->getPaymentProfilesByCustomer(10));
         $this->assertSame(
-            'query=' . urlencode('customer_id=10 status=active type=PaymentProfile_CreditCard'),
+            'query=' . urlencode('customer_id=10 status=active type=PaymentProfile::CreditCard'),
             $this->history[0]['request']->getUri()->getQuery()
         );
     }

@@ -120,7 +120,8 @@ final class StoredCardClient
     /**
      * Remove o cartão de forma definitiva. Cópias criadas pelo checkout comum continuam na Vindi.
      *
-     * @return bool false quando a conta não tem esse cartão: já foi removido ou é de outra conta da Vindi
+     * @return bool false quando não há o que remover: a conta não tem esse cartão (404) ou ele já foi removido (a
+     *              Vindi responde 422 no campo status)
      * @throws VindiApiException
      */
     public function removeStoredCard(int $paymentProfileId): bool
@@ -128,7 +129,7 @@ final class StoredCardClient
         try {
             $this->api->deletePaymentProfile($paymentProfileId);
         } catch (VindiApiException $e) {
-            return $e->isNotFound() ? false : throw $e;
+            return $e->isNotFound() || $e->refusedParameter('status') ? false : throw $e;
         }
 
         return true;

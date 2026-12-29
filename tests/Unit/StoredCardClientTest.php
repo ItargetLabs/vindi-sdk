@@ -175,7 +175,7 @@ class StoredCardClientTest extends TestCase
         );
         $this->assertSame('2026-12-22T16:30:00.000-03:00', $storedCards[0]->createdAt);
         $this->assertSame(
-            'query=' . urlencode('customer_id=10 status=active type=PaymentProfile_CreditCard')
+            'query=' . urlencode('customer_id=10 status=active type=PaymentProfile::CreditCard')
             . '&sort_by=created_at&sort_order=desc',
             $this->lastRequest()->getUri()->getQuery()
         );
@@ -536,6 +536,16 @@ class StoredCardClientTest extends TestCase
     public function testRemoveStoredCardTellsWhenTheCardWasNotFound(): void
     {
         $client = $this->clientReturning($this->json(['errors' => [['id' => 'not_found']]], 404));
+
+        $this->assertFalse($client->removeStoredCard(77));
+    }
+
+    public function testRemoveStoredCardTellsWhenTheCardWasAlreadyRemoved(): void
+    {
+        $alreadyRemoved = ['errors' => [
+            ['id' => 'invalid_parameter', 'parameter' => 'status', 'message' => 'inválido(a)'],
+        ]];
+        $client = $this->clientReturning($this->json($alreadyRemoved, 422));
 
         $this->assertFalse($client->removeStoredCard(77));
     }
